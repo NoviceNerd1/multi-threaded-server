@@ -11,5 +11,5 @@ struct Config {
     int keepalive_timeout_ms = 30000;
     std::string log_file = ""; // empty means stdout
     
-    static Config parse(int argc, char* argv[]);
+    [[nodiscard]] static Config parse(int argc, char* argv[]);
 };

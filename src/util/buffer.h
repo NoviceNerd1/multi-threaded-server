@@ -12,15 +12,15 @@ public:
     
     void consume(size_t len);
     
-    const char* data() const;
-    size_t size() const;
-    size_t capacity() const;
+    [[nodiscard]] const char* data() const noexcept;
+    [[nodiscard]] size_t size() const noexcept;
+    [[nodiscard]] size_t capacity() const noexcept;
     
-    char* write_ptr();
-    size_t writable_size() const;
-    void add_written(size_t len);
+    [[nodiscard]] char* write_ptr() noexcept;
+    [[nodiscard]] size_t writable_size() const noexcept;
+    void add_written(size_t len) noexcept;
     
-    void clear();
+    void clear() noexcept;
 
 private:
     std::vector<char> buffer_;

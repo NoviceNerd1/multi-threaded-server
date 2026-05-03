@@ -1,4 +1,5 @@
 #include "request.h"
+#include <algorithm>
 
 std::string Request::get_header(const std::string& name) const {
     auto it = headers.find(name);
@@ -16,7 +17,7 @@ void Request::clear() {
     body.clear();
 }
 
-bool Request::keep_alive() const {
+bool Request::keep_alive() const noexcept {
     std::string conn = get_header("Connection");
     if (conn == "keep-alive") {
         return true;

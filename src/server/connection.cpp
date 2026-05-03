@@ -28,13 +28,18 @@ Connection::Connection(int fd, Reactor* reactor, const Config& config, bool is_a
     
     if (!is_acceptor_) {
         Metrics::active_connections++;
-        reset_timer();
     }
 }
 
 Connection::~Connection() {
     if (fd_ >= 0) {
         close(fd_);
+    }
+}
+
+void Connection::start() {
+    if (!is_acceptor_) {
+        reset_timer();
     }
 }
 
@@ -54,9 +59,10 @@ void Connection::close_conn() {
     }
     if (!is_acceptor_) {
         Metrics::active_connections--;
-        // Schedule deletion or delete immediately if safe
-        // For simplicity, just delete this
-        delete this;
+        // The shared_ptr held by the Reactor's fd_to_conn_ map has been erased
+        // in remove_fd(). The Connection will be destroyed when the last
+        // shared_ptr reference goes out of scope (e.g., any thread pool lambda
+        // still holding a copy).
     }
 }
 
@@ -94,9 +100,11 @@ void Connection::on_readable() {
                 // Disable reactor events while processing to prevent pipelining data races
                 reactor_->mod_fd(fd_, 0);
                 
-                // Enqueue to thread pool
-                enqueue_task([this]() {
-                    this->execute_task();
+                // Capture a shared_ptr to prevent use-after-free if the
+                // connection is closed before the worker picks up this task.
+                auto self = shared_from_this();
+                enqueue_task([self]() {
+                    self->execute_task();
                 });
                 break; // Stop reading, wait for processing
             } else if (res == ParseResult::ERROR) {
@@ -123,6 +131,9 @@ void Connection::on_readable() {
 }
 
 void Connection::execute_task() {
+    // Guard: if connection was already closed, bail out safely
+    if (state_ == ConnectionState::CLOSED) return;
+
     Metrics::total_requests++;
     process_request();
     
@@ -139,7 +150,7 @@ void Connection::execute_task() {
 
 void Connection::process_request() {
     FileHandler handler(config_);
-    handler.handle(request_, response_);
+    (void)handler.handle(request_, response_);
     
     if (request_.keep_alive() && config_.enable_keepalive) {
         response_.set_header("Connection", "keep-alive");
@@ -189,26 +200,22 @@ void Connection::on_writable() {
                 return;
             }
 #else
-            char buf[8192];
-            ssize_t n = read(file_fd, buf, std::min(file_bytes_remaining_, sizeof(buf)));
-            if (n <= 0) break;
+            // Linux zero-copy sendfile
+            off_t offset = static_cast<off_t>(response_.get_file_size() - file_bytes_remaining_);
+            ssize_t sent = sendfile(fd_, file_fd, &offset, file_bytes_remaining_);
             
-            ssize_t sent = 0;
-            while (sent < n) {
-                ssize_t s = send(fd_, buf + sent, static_cast<size_t>(n - sent), 0);
-                if (s > 0) {
-                    sent += s;
-                } else if (s < 0) {
-                    if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                        lseek(file_fd, -(n - sent), SEEK_CUR);
-                        return;
-                    } else {
-                        close_conn();
-                        return;
-                    }
+            if (sent > 0) {
+                file_bytes_remaining_ -= static_cast<size_t>(sent);
+            } else if (sent == -1) {
+                if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    return; // Wait for next writable event
                 }
+                close_conn();
+                return;
+            } else {
+                // sent == 0, EOF
+                break;
             }
-            file_bytes_remaining_ -= static_cast<size_t>(n);
 #endif
         }
     }
@@ -230,7 +237,12 @@ void Connection::reset_timer() {
     if (timer_id_ != -1) {
         reactor_->get_timer_manager().remove_timer(timer_id_);
     }
-    timer_id_ = reactor_->get_timer_manager().add_timer(static_cast<uint64_t>(config_.keepalive_timeout_ms), [this]() {
-        this->close_conn();
+    // Capture a weak_ptr to avoid preventing destruction if the timer fires
+    // after the connection has been closed and all strong refs are gone.
+    std::weak_ptr<Connection> weak_self = shared_from_this();
+    timer_id_ = reactor_->get_timer_manager().add_timer(static_cast<uint64_t>(config_.keepalive_timeout_ms), [weak_self]() {
+        if (auto self = weak_self.lock()) {
+            self->close_conn();
+        }
     });
 }

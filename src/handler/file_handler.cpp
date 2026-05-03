@@ -13,6 +13,26 @@ FileHandler::FileHandler(const Config& config) : config_(config) {}
 
 std::string FileHandler::sanitize_path(const std::string& uri) {
     std::string path = uri;
+    // URL decode
+    std::string decoded;
+    decoded.reserve(path.size());
+    for (size_t i = 0; i < path.length(); ++i) {
+        if (path[i] == '%' && i + 2 < path.length()) {
+            int value;
+            if (sscanf(path.substr(i + 1, 2).c_str(), "%x", &value) == 1) {
+                decoded += static_cast<char>(value);
+                i += 2;
+            } else {
+                decoded += path[i];
+            }
+        } else if (path[i] == '+') {
+            decoded += ' ';
+        } else {
+            decoded += path[i];
+        }
+    }
+    path = decoded;
+
     // Basic sanitization
     size_t pos = path.find("?");
     if (pos != std::string::npos) {

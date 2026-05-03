@@ -1,7 +1,7 @@
 #include "parser.h"
 #include <cctype>
 
-HttpParser::HttpParser() : state_(ParseState::METHOD_START), content_length_(0), body_read_(0) {}
+HttpParser::HttpParser() : state_(ParseState::METHOD_START), content_length_(0), body_read_(0), header_count_(0) {}
 
 void HttpParser::reset() {
     state_ = ParseState::METHOD_START;
@@ -9,6 +9,7 @@ void HttpParser::reset() {
     current_header_value_.clear();
     content_length_ = 0;
     body_read_ = 0;
+    header_count_ = 0;
 }
 
 ParseResult HttpParser::parse(const char* data, size_t len, size_t& parsed_len, Request& req) {
@@ -104,6 +105,8 @@ ParseResult HttpParser::parse(const char* data, size_t len, size_t& parsed_len, 
                     req.headers[current_header_name_] = current_header_value_;
                     current_header_name_.clear();
                     current_header_value_.clear();
+                    header_count_++;
+                    if (header_count_ > 100) return ParseResult::ERROR;
                     state_ = ParseState::HEADER_LF;
                 } else {
                     current_header_value_ += c;

@@ -226,7 +226,8 @@ stateDiagram-v2
     
     state "Connection State Machine" as CONN {
         [*] --> CONNECTING: accept() returns FD
-        CONNECTING --> READING: set non-blocking, register epoll
+        CONNECTING --> INITIALIZING: std::make_shared<Connection>
+        INITIALIZING --> READING: Connection::start(), register Reactor
         
         READING --> READING: recv() partial data
         READING --> PARSING: complete request line
@@ -624,25 +625,18 @@ sequenceDiagram
 graph TB
     subgraph "Reactor Thread"
         RT[Reactor Thread]
-        RQ[Work Queue<br/>Lock-free Ring Buffer]
+        TP[ThreadPool::enqueue]
     end
     
     subgraph "Thread Pool"
         direction TB
-        TQ[Task Queue<br/>SPSC Ring Buffer]
+        TQ["Task Queue<br/>Bounded MPMC Queue (65536)"]
         
         subgraph "Worker Threads"
-            W1[Worker 1<br/>Core 2]
-            W2[Worker 2<br/>Core 3]
-            W3[Worker 3<br/>Core 4]
-            W4[Worker N<br/>Core N+1]
-        end
-        
-        subgraph "Local Queues (Work Stealing)"
-            LQ1[Local Queue 1]
-            LQ2[Local Queue 2]
-            LQ3[Local Queue 3]
-            LQ4[Local Queue N]
+            W1[Worker 1]
+            W2[Worker 2]
+            W3[Worker 3]
+            W4[Worker N]
         end
     end
     
@@ -651,22 +645,15 @@ graph TB
         LQ[Log Ring Buffer<br/>SPSC]
     end
     
-    RT -->|enqueue Connection| RQ
-    RQ -->|Round Robin| TQ
+    RT -->|task lambda| TP
+    TP -->|enqueue| TQ
+    TP -.->|Queue Full| YIELD[std::this_thread::yield]
+    YIELD -.-> TP
     
     TQ --> W1
     TQ --> W2
     TQ --> W3
     TQ --> W4
-    
-    W1 --> LQ1
-    W2 --> LQ2
-    W3 --> LQ3
-    W4 --> LQ4
-    
-    LQ1 -.->|Steal| W2
-    LQ2 -.->|Steal| W3
-    LQ3 -.->|Steal| W4
     
     W1 -->|log message| LQ
     W2 --> LQ
@@ -676,6 +663,13 @@ graph TB
     LQ --> LT
     LT -->|batch write| LOG[(Log File)]
 ```
+
+**Implementation Details:**
+- **Global MPMC Queue:** A single bounded queue (size 65,536) stores pending tasks.
+- **Spin-Wait Logic:** If the queue is full, the enqueueing thread (Reactor) spins using `std::this_thread::yield()` to avoid dropping requests during traffic spikes.
+- **Exception Safety:** Worker threads wrap task execution in `try-catch` blocks to prevent unhandled exceptions from killing threads.
+- **Affinity:** Each worker thread is pinned to a specific CPU core to minimize context switching and improve cache locality.
+
 
 ---
 
@@ -732,18 +726,17 @@ stateDiagram-v2
 
 ```mermaid
 graph TB
-    subgraph "Per-Connection Buffers (Preallocated)"
+    subgraph "Per-Connection Buffers"
         direction LR
-        C1[Connection 1<br/>4KB Read/4KB Write]
-        C2[Connection 2<br/>4KB Read/4KB Write]
-        C3[Connection N<br/>4KB Read/4KB Write]
+        C1["Buffer (Read)"]
+        C2["Buffer (Write)"]
     end
     
-    subgraph "Buffer Growth Strategy"
-        BG[Buffer Growth Logic]
-        BG -->|Read < 4KB| NOGROW[Stay 4KB]
-        BG -->|Read > 4KB| GROW[Grow to 16KB]
-        BG -->|Read > 16KB| MAX[Limit to 16KB + Error]
+    subgraph "Dynamic Growth Strategy"
+        BG[Buffer::append]
+        BG -->|Space Available| DIRECT[Direct Copy]
+        BG -->|Space Needed| MOVE["Move Data (Internal Defrag)"]
+        MOVE -->|Still Need Space| RESIZE["std::vector::resize"]
     end
     
     subgraph "Zero-Copy Path (sendfile)"
@@ -753,61 +746,52 @@ graph TB
         SF -.->|No user-space copy| U[User Space<br/>Headers Only]
     end
     
-    subgraph "Traditional Path (fallback)"
-        RW[read + write]
-        RW --> R1[User Buffer (4KB)]
-        R1 --> R2[Socket Buffer]
-        R1 --> R3[Double Copy<br/>CPU Overhead]
-    end
-    
     C1 --> BG
-    BG -->|Small File <4KB| RW
-    BG -->|Large File >4KB| SF
+    C2 --> BG
+    BG --> SF
 ```
+
+**Implementation Details:**
+- **Dynamic Resizing:** Buffers use `std::vector<char>` and grow dynamically to accommodate incoming data or outgoing headers.
+- **Internal Defragmentation:** When `append()` is called and the trailing space is insufficient but total space (including consumed leading space) is enough, the buffer moves data to the beginning (lines 8-12 in `buffer.cpp`).
+- **Zero-Copy Optimization:** For file bodies, the server bypasses userspace buffers entirely using `sendfile()`, mapping the file directly to the socket send buffer.
+
 
 ---
 
-### 3.8 Timer Manager Design (Timing Wheel)
+### 3.8 Timer Manager Design (Priority Queue)
 
 ```mermaid
 graph TB
-    subgraph "Timing Wheel Structure"
+    subgraph "Data Structures"
         direction LR
-        W0[Wheel Slot 0<br/>1ms precision]
-        W1[Wheel Slot 1<br/>10ms bucket]
-        W2[Wheel Slot 2<br/>100ms bucket]
-        W3[Wheel Slot 3<br/>1s bucket]
-        
-        W0 --> L0[Connection List<br/>fd=10 expiring 5ms]
-        W0 --> L1[Connection List<br/>fd=11 expiring 8ms]
-        W0 --> L2[Connection List<br/>fd=12 expiring 2ms]
-        
-        W1 --> L3[Connection List<br/>fd=13 expiring 50ms]
-        W1 --> L4[Connection List<br/>fd=14 expiring 90ms]
-        
-        W2 --> L5[Connection List<br/>fd=15 expiring 500ms]
-        
-        W3 --> L6[Connection List<br/>fd=16 expiring 5s]
-        W3 --> L7[Connection List<br/>fd=17 expiring 30s]
+        MAP["std::unordered_map<br/>ID → Timer Metadata"]
+        SET["std::set<br/>(ExpireTime, ID)"]
     end
     
-    subgraph "Timer Tick Handler"
-        TT[Timer Thread<br/>Every 1ms]
-        TT -->|Current Tick| CT[Current Slot]
-        CT -->|Check| EXPIRE{Expired?}
-        EXPIRE -->|Yes| CLOSE[Close Connection]
-        EXPIRE -->|No| KEEP[Keep in List]
-        EXPIRE -->|Pending| PROMOTE[Promote to Next Wheel]
+    subgraph "Operations"
+        ADD[add_timer] -->|O(log N)| SET
+        ADD -->|O(1)| MAP
+        
+        REM[remove_timer] -->|O(log N)| SET
+        REM -->|O(1)| MAP
+        
+        CHECK[handle_expired] -->|O(1)| PEAK["Peak Smallest"]
+        PEAK -->|Expired?| EXEC["Execute Callback"]
+        EXEC -->|O(log N)| REM
     end
     
-    subgraph "Insertion Logic"
-        NEW[New Connection<br/>Timeout=30s]
-        NEW --> CALC[Calculate Slots<br/>30s = 30,000ms]
-        CALC --> INSERT[Insert into Wheel 3]
-    end
-    
-    L6 --> TT
+    MAP --- SET
 ```
+
+**Implementation Details:**
+- **Priority Queue Approach:** Uses a balanced BST (`std::set`) to keep timers sorted by expiration time, allowing O(log N) insertion and deletion.
+- **Fast Lookup:** `std::unordered_map` provides O(1) access to timer details by ID, facilitating efficient removal when connections are closed or reset.
+- **Complexity:**
+  - **Insertion:** O(log N)
+  - **Cancellation:** O(log N)
+  - **Expiration Check:** O(1) for the earliest timer; O(K log N) to process K expired timers.
+
 
 ---
 

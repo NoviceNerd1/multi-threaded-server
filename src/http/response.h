@@ -15,9 +15,9 @@ public:
     void serialize(Buffer& buffer);
     void clear();
     
-    int get_fd() const { return fd_; }
-    size_t get_file_size() const { return file_size_; }
-    bool has_file() const { return fd_ != -1; }
+    [[nodiscard]] int get_fd() const noexcept { return fd_; }
+    [[nodiscard]] size_t get_file_size() const noexcept { return file_size_; }
+    [[nodiscard]] bool has_file() const noexcept { return fd_ != -1; }
 
 private:
     int status_code_;

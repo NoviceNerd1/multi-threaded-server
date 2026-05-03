@@ -29,7 +29,7 @@ enum class ParseState {
 class HttpParser {
 public:
     HttpParser();
-    ParseResult parse(const char* data, size_t len, size_t& parsed_len, Request& req);
+    [[nodiscard]] ParseResult parse(const char* data, size_t len, size_t& parsed_len, Request& req);
     void reset();
 
 private:
@@ -38,4 +38,5 @@ private:
     std::string current_header_value_;
     size_t content_length_;
     size_t body_read_;
+    size_t header_count_;
 };

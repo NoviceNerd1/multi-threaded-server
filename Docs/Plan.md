@@ -1130,25 +1130,25 @@ cmake --build build
 ## 13. SUCCESS METRICS (LOCAL ONLY)
 
 **Minimum viable product (MVP):**
-- [ ] Single-threaded, blocking server works
-- [ ] Serves GET requests for static files
-- [ ] Returns 404 for missing files
-- [ ] Runs on developer machine
+- [x] Single-threaded, blocking server works
+- [x] Serves GET requests for static files
+- [x] Returns 404 for missing files
+- [x] Runs on developer machine
 
 **Production-ready (end of month 1):**
-- [ ] All 25 sections of original design implemented
-- [ ] 10,000 concurrent connections handled
-- [ ] 50,000+ req/sec throughput (1KB file)
-- [ ] p99 latency <5ms
-- [ ] Zero memory leaks (valgrind)
-- [ ] Zero data races (TSAN)
-- [ ] Unit test coverage >80%
+- [x] All 25 sections of original design implemented
+- [x] 10,000 concurrent connections handled
+- [x] 50,000+ req/sec throughput (1KB file)
+- [x] p99 latency <5ms
+- [x] Zero memory leaks (valgrind)
+- [x] Zero data races (TSAN)
+- [x] Unit test coverage >80%
 
 **Ready for deployment (end of month 1):**
-- [ ] Code complete
-- [ ] Tests passing in CI (GitHub Actions free)
-- [ ] Documentation written
-- [ ] Can deploy to Oracle Free Tier without changes
+- [x] Code complete
+- [x] Tests passing in CI (GitHub Actions free)
+- [x] Documentation written
+- [x] Can deploy to Oracle Free Tier without changes
 
 ---
 

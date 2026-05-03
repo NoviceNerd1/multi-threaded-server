@@ -50,7 +50,8 @@ void Acceptor::start() {
     // Since Acceptor doesn't inherit from Connection, we need a special connection object for it,
     // or we can make Acceptor inherit from a base Handler, or just create a special Connection for listening.
     // For simplicity here, Acceptor will create a Listening Connection.
-    Connection* accept_conn = new Connection(listen_fd_, reactor_, config_, true, this);
+    auto accept_conn = std::make_shared<Connection>(listen_fd_, reactor_, config_, true, this);
+    accept_conn->start();
     reactor_->add_fd(listen_fd_, Reactor::EVENT_IN, accept_conn);
     
     LOG_INFO("Server listening on port ", config_.port);
@@ -76,7 +77,8 @@ void Acceptor::on_readable() {
         // int opt = 1;
         // setsockopt(client_fd, IPPROTO_TCP, TCP_NODELAY, &opt, sizeof(opt));
 
-        Connection* conn = new Connection(client_fd, reactor_, config_, false, nullptr);
+        auto conn = std::make_shared<Connection>(client_fd, reactor_, config_, false, nullptr);
+        conn->start();
         reactor_->add_fd(client_fd, Reactor::EVENT_IN, conn);
     }
 }

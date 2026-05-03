@@ -5,10 +5,10 @@
 
 class FileHandler {
 public:
-    FileHandler(const Config& config);
-    bool handle(const Request& req, Response& res);
+    explicit FileHandler(const Config& config);
+    [[nodiscard]] bool handle(const Request& req, Response& res);
 
 private:
-    std::string sanitize_path(const std::string& uri);
+    [[nodiscard]] std::string sanitize_path(const std::string& uri);
     Config config_;
 };

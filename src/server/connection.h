@@ -4,6 +4,7 @@
 #include "../http/parser.h"
 #include "../http/request.h"
 #include "../http/response.h"
+#include <memory>
 
 class Reactor;
 class Acceptor;
@@ -15,10 +16,12 @@ enum class ConnectionState {
     CLOSED
 };
 
-class Connection {
+class Connection : public std::enable_shared_from_this<Connection> {
 public:
     Connection(int fd, Reactor* reactor, const Config& config, bool is_acceptor, Acceptor* acceptor);
     ~Connection();
+
+    void start(); // Called after shared_ptr creation
 
     void on_readable();
     void on_writable();

@@ -21,26 +21,30 @@ Reactor::~Reactor() {
     if (epoll_fd_ >= 0) close(epoll_fd_);
 }
 
-void Reactor::add_fd(int fd, uint32_t events, Connection* conn) {
+void Reactor::add_fd(int fd, uint32_t events, std::shared_ptr<Connection> conn) {
     std::lock_guard<std::mutex> lock(map_mutex_);
+    // Store the shared_ptr first so the raw pointer stays valid
+    fd_to_conn_[fd] = conn;
+    Connection* raw = conn.get();
     struct kevent ev[2];
     int n = 0;
     if (events & EVENT_IN) {
-        EV_SET(&ev[n++], fd, EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, conn);
+        EV_SET(&ev[n++], fd, EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, raw);
     }
     if (events & EVENT_OUT) {
-        EV_SET(&ev[n++], fd, EVFILT_WRITE, EV_ADD | EV_CLEAR, 0, 0, conn);
+        EV_SET(&ev[n++], fd, EVFILT_WRITE, EV_ADD | EV_CLEAR, 0, 0, raw);
     }
     if (n > 0) {
         kevent(epoll_fd_, ev, n, nullptr, 0, nullptr);
     }
-    fd_to_conn_[fd] = conn;
 }
 
 void Reactor::mod_fd(int fd, uint32_t events) {
+    std::lock_guard<std::mutex> lock(map_mutex_);
     // With kqueue, we just add/enable the specific filters
-    Connection* conn = fd_to_conn_[fd];
-    if (!conn) return;
+    auto it = fd_to_conn_.find(fd);
+    if (it == fd_to_conn_.end() || !it->second) return;
+    Connection* conn = it->second.get();
 
     struct kevent ev[2];
     int n = 0;
@@ -96,16 +100,17 @@ void Reactor::run() {
             break;
         }
 
+        
         for (int i = 0; i < n; ++i) {
             size_t idx = static_cast<size_t>(i);
             Connection* conn = static_cast<Connection*>(events_[idx].udata);
             if (!conn) continue;
-
+            
             if (events_[idx].flags & EV_ERROR) {
                 conn->on_error();
                 continue;
             }
-
+            
             if (events_[idx].filter == EVFILT_READ) {
                 conn->on_readable();
             } else if (events_[idx].filter == EVFILT_WRITE) {
@@ -131,26 +136,28 @@ Reactor::~Reactor() {
     if (epoll_fd_ >= 0) close(epoll_fd_);
 }
 
-void Reactor::add_fd(int fd, uint32_t events, Connection* conn) {
+void Reactor::add_fd(int fd, uint32_t events, std::shared_ptr<Connection> conn) {
+    std::lock_guard<std::mutex> lock(map_mutex_);
+    fd_to_conn_[fd] = conn;
     struct epoll_event ev;
     ev.events = events;
-    ev.data.ptr = conn;
+    ev.data.ptr = conn.get();
     epoll_ctl(epoll_fd_, EPOLL_CTL_ADD, fd, &ev);
-    fd_to_conn_[fd] = conn;
 }
 
 void Reactor::mod_fd(int fd, uint32_t events) {
     std::lock_guard<std::mutex> lock(map_mutex_);
-    Connection* conn = fd_to_conn_[fd];
-    if (!conn) return;
+    auto it = fd_to_conn_.find(fd);
+    if (it == fd_to_conn_.end() || !it->second) return;
     
     struct epoll_event ev;
     ev.events = events;
-    ev.data.ptr = conn;
+    ev.data.ptr = it->second.get();
     epoll_ctl(epoll_fd_, EPOLL_CTL_MOD, fd, &ev);
 }
 
 void Reactor::remove_fd(int fd) {
+    std::lock_guard<std::mutex> lock(map_mutex_);
     epoll_ctl(epoll_fd_, EPOLL_CTL_DEL, fd, nullptr);
     fd_to_conn_.erase(fd);
 }
@@ -169,17 +176,17 @@ void Reactor::run() {
             LOG_ERROR("epoll_wait failed");
             break;
         }
-
+        
         for (int i = 0; i < n; ++i) {
             Connection* conn = static_cast<Connection*>(events_[i].data.ptr);
             if (!conn) continue;
-
+            
             uint32_t events = events_[i].events;
             if (events & EVENT_ERR) {
                 conn->on_error();
                 continue;
             }
-
+            
             if (events & EPOLLIN) {
                 conn->on_readable();
             }
@@ -192,6 +199,6 @@ void Reactor::run() {
 
 #endif
 
-void Reactor::stop() {
+void Reactor::stop() noexcept {
     running_ = false;
 }

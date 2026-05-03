@@ -1,4 +1,5 @@
 #include "thread_pool.h"
+#include "../log/logger.h"
 
 #include "../util/affinity.h"
 
@@ -9,7 +10,13 @@ ThreadPool::ThreadPool(size_t num_threads) : queue_(65536), stop_(false) {
             while (true) {
                 std::function<void()> task;
                 if (queue_.dequeue(task)) {
-                    task();
+                    try {
+                        task();
+                    } catch (const std::exception& e) {
+                        LOG_ERROR("Worker unhandled exception: ", e.what());
+                    } catch (...) {
+                        LOG_ERROR("Worker unhandled unknown exception");
+                    }
                 } else {
                     std::unique_lock<std::mutex> lock(queue_mutex_);
                     condition_.wait(lock, [this, &task]() {
@@ -22,8 +29,10 @@ ThreadPool::ThreadPool(size_t num_threads) : queue_(65536), stop_(false) {
                     if (task) {
                         try {
                             task();
+                        } catch (const std::exception& e) {
+                            LOG_ERROR("Worker unhandled exception: ", e.what());
                         } catch (...) {
-                            // Supress unhandled exceptions inside worker
+                            LOG_ERROR("Worker unhandled unknown exception");
                         }
                     }
                 }

@@ -1,6 +1,7 @@
 #include <iostream>
 #include <memory>
 #include <csignal>
+#include <thread>
 #include "util/config.h"
 #include "log/logger.h"
 #include "server/reactor.h"
@@ -32,8 +33,27 @@ int main(int argc, char* argv[]) {
     LOG_INFO("Root: ", config.root_dir);
     LOG_INFO("Threads: ", config.num_threads);
 
-    std::signal(SIGINT, signal_handler);
-    std::signal(SIGTERM, signal_handler);
+    struct sigaction sa;
+    sa.sa_handler = signal_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0; // Disable SA_RESTART so epoll/kqueue gets interrupted
+    sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGTERM, &sa, nullptr);
+
+    // Keyboard listener thread
+    std::thread input_thread([]() {
+        char c;
+        while (std::cin >> c) {
+            if (c == 'c' || c == 'C' || c == 'e' || c == 'E' || c == 'q' || c == 'Q') {
+                std::cout << "Received exit key '" << c << "', shutting down..." << std::endl;
+                if (g_reactor) {
+                    g_reactor->stop();
+                }
+                break;
+            }
+        }
+    });
+    input_thread.detach();
 
     try {
         g_thread_pool = std::make_unique<ThreadPool>(config.num_threads);

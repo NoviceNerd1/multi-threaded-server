@@ -1,6 +1,6 @@
 #include "timer.h"
 
-uint64_t TimerManager::current_time_ms() {
+uint64_t TimerManager::current_time_ms() noexcept {
     auto now = std::chrono::steady_clock::now();
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
 }

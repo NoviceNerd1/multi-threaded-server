@@ -15,7 +15,7 @@ public:
         dequeue_pos_.store(0, std::memory_order_relaxed);
     }
 
-    bool enqueue(T const& data) {
+    [[nodiscard]] bool enqueue(T const& data) {
         Cell* cell;
         size_t pos = enqueue_pos_.load(std::memory_order_relaxed);
         for (;;) {
@@ -37,7 +37,7 @@ public:
         return true;
     }
 
-    bool enqueue(T&& data) {
+    [[nodiscard]] bool enqueue(T&& data) {
         Cell* cell;
         size_t pos = enqueue_pos_.load(std::memory_order_relaxed);
         for (;;) {
@@ -59,7 +59,7 @@ public:
         return true;
     }
 
-    bool dequeue(T& data) {
+    [[nodiscard]] bool dequeue(T& data) {
         Cell* cell;
         size_t pos = dequeue_pos_.load(std::memory_order_relaxed);
         for (;;) {
